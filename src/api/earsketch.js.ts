@@ -3,6 +3,7 @@ import Interpreter from "js-interpreter"
 import * as passthrough from "./passthrough"
 import { APIConfig, API_FUNCTIONS, ANALYSIS_NAMES, EFFECT_NAMES } from "./api"
 import { DAWData } from "common"
+import { callExtensionFunction, getExtensionApiFunctions } from "../extensions/extensionApi"
 
 const ES_PASSTHROUGH = passthrough as { [key: string]: Function }
 
@@ -13,6 +14,9 @@ Interpreter.PARSE_OPTIONS.locations = true
 
 // This defines an init function for JS-Interpreter.
 // These functions will be injected into the interpreter by the runner.
+// Functions added by the loaded extension; they wait for the extension's answer and return it.
+const EXTENSION_FUNCTION_CONFIG: APIConfig = { async: true, mod: false, return: true }
+
 export function setup(interpreter: any, scope: any) {
     interpreter.setProperty(scope, "MIX_TRACK", (0))
     // Deprecated MASTER_TRACK alias for MIX_TRACK
@@ -23,6 +27,12 @@ export function setup(interpreter: any, scope: any) {
 
     for (const [name, config] of Object.entries(API_FUNCTIONS)) {
         interpreter.setProperty(scope, name, makeInterpreterFunction(ES_PASSTHROUGH[name], config))
+    }
+
+    for (const { name } of getExtensionApiFunctions()) {
+        // The first argument is the DAW data, which extensions do not get.
+        const call = (_dawData: unknown, ...args: unknown[]) => callExtensionFunction(name, args)
+        interpreter.setProperty(scope, name, makeInterpreterFunction(call, EXTENSION_FUNCTION_CONFIG))
     }
 
     // Alias of readInput. TODO: Can we get rid of this? It's not in the API documentation, curriculum, or Python API.

@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react"
 
 import { TitleBar } from "../browser/Curriculum"
-import { selectTracks } from "../daw/dawState"
+import { selectPlaying, selectTempoMap, selectTracks } from "../daw/dawState"
+import * as player from "../audio/player"
+import context from "../audio/context"
 import { useAppSelector as useSelector } from "../hooks"
 import { Log, selectLogs } from "../ide/ideState"
 import { Track } from "../types/common"
@@ -14,6 +16,10 @@ import * as userState from "../user/userState"
 import * as layout from "../ide/layoutState"
 import { Collapsed } from "../browser/Utils"
 import { useTranslation } from "react-i18next"
+import { connectExtension, handleApiResult } from "./extensionApi"
+
+// Extension functions that are requested too often to log each request.
+const QUIET_FUNCTIONS = ["getAudioSpectrum"]
 
 export const ExtensionHost = () => {
     const extensionUrl = useSelector(selectExtensionUrl)
@@ -21,6 +27,7 @@ export const ExtensionHost = () => {
     const iframeRef = useRef<HTMLIFrameElement>(null)
     const logs: Log[] = useSelector(selectLogs)
     const tracks: Track[] = useSelector(selectTracks)
+    const playing = useSelector(selectPlaying)
     const colorTheme = useSelector(selectColorTheme)
     const currentUser = useSelector(userState.selectUserName)
     const currentLocale = useSelector(selectLocale)
@@ -32,6 +39,7 @@ export const ExtensionHost = () => {
 
     const logsRef = useRef(logs)
     const tracksRef = useRef(tracks)
+    const playbackStatusRef = useRef({ isPlaying: playing, lastChangeTimestamp: Date.now() })
     const colorThemeRef = useRef(colorTheme)
     const currentUserRef = useRef(currentUser)
     const extensionPermissionsRef = useRef(extensionPermissions)
@@ -39,8 +47,15 @@ export const ExtensionHost = () => {
 
     useEffect(() => { logsRef.current = logs }, [logs])
     useEffect(() => { tracksRef.current = tracks }, [tracks])
+    useEffect(() => {
+        if (playbackStatusRef.current.isPlaying !== playing) {
+            playbackStatusRef.current = { isPlaying: playing, lastChangeTimestamp: Date.now() }
+        }
+    }, [playing])
     useEffect(() => { extensionPermissionsRef.current = extensionPermissions }, [extensionPermissions])
     useEffect(() => { extensionTargetOriginRef.current = extensionTargetOrigin }, [extensionTargetOrigin])
+    // Let students' scripts call the functions this extension adds to the API.
+    useEffect(() => connectExtension(() => iframeRef.current?.contentWindow, extensionTargetOrigin), [extensionTargetOrigin])
     useEffect(() => {
         colorThemeRef.current = colorTheme
         if (iframeRef.current?.contentWindow && extensionPermissions.includes("colorTheme")) {
@@ -82,6 +97,26 @@ export const ExtensionHost = () => {
             // TODO return a cleaned version of the daw state that can be serialized
             return JSON.stringify(currentTracks)
         },
+        getPlaybackStatus() {
+            // `position` is the playhead in measures (1-based, fractional) and `tempo` the BPM there.
+            // `timestamp` is the wall-clock time (ms) at which that position is heard, so extensions can
+            // extrapolate the playhead and stay on the beat. The player's position follows the audio clock,
+            // which runs ahead of the speakers by the output latency.
+            const position = player.getPosition()
+            const tempo = selectTempoMap(store.getState()).getTempoAtMeasure(position)
+            const outputLatency = context.outputLatency || 0
+            // Return the object itself: the reply is JSON-encoded once when it is posted,
+            // and the extension SDK decodes it once.
+            return {
+                ...playbackStatusRef.current,
+                position,
+                tempo,
+                timestamp: Date.now() + outputLatency * 1000,
+            }
+        },
+        getAudioSpectrum() {
+            return player.getAudioSpectrum()
+        },
         getColorTheme() {
             const currentColorTheme = colorThemeRef.current
             return currentColorTheme
@@ -104,8 +139,16 @@ export const ExtensionHost = () => {
             const isFromRemoteOriginIframe = event.origin === extensionTargetOriginRef.current && event.origin !== window.location.origin
 
             if (isFromLocalOriginIframe || isFromRemoteOriginIframe) {
-                console.log("Received message from iframe:", event.data)
                 const data = JSON.parse(event.data)
+                // The extension's answer to a call from a student's script.
+                if (data?.messageType === "apiResult") {
+                    handleApiResult(data)
+                    return
+                }
+                // Visualizers ask for audio many times per second; logging those would flood the console.
+                if (!QUIET_FUNCTIONS.includes(data.fn)) {
+                    console.log("Received message from iframe:", event.data)
+                }
 
                 let result: any
                 const permissions = extensionPermissionsRef.current

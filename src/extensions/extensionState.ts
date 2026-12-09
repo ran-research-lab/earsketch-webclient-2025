@@ -4,6 +4,13 @@ import storage from "redux-persist/lib/storage"
 
 import type { RootState } from "../reducers"
 
+/** A function an extension adds to the EarSketch API (see `extensionApi.ts`). */
+export interface ExtensionApiFunction {
+    name: string
+    parameters: string[]
+    description: string
+}
+
 export interface ExtensionState {
     url: string
     name: string
@@ -13,6 +20,7 @@ export interface ExtensionState {
     icon32: string
     icon128: string
     extensionApiVersion: string
+    apiFunctions: ExtensionApiFunction[]
 }
 
 const initialExtensionState: ExtensionState = {
@@ -24,6 +32,7 @@ const initialExtensionState: ExtensionState = {
     icon32: "",
     icon128: "",
     extensionApiVersion: "1",
+    apiFunctions: [],
 }
 
 const extensionSlice = createSlice({
@@ -39,6 +48,7 @@ const extensionSlice = createSlice({
             state.icon32 = payload.icon32
             state.icon128 = payload.icon128
             state.extensionApiVersion = payload.extensionApiVersion
+            state.apiFunctions = payload.apiFunctions
         },
         clearExtension(state) {
             state.url = ""
@@ -49,6 +59,7 @@ const extensionSlice = createSlice({
             state.icon32 = ""
             state.icon128 = ""
             state.extensionApiVersion = "1"
+            state.apiFunctions = []
         },
     },
 })
@@ -70,3 +81,5 @@ export const selectExtensionPermissions = (state: RootState) => state.extension.
 export const selectExtensionIcon32 = (state: RootState) => state.extension.icon32
 export const selectExtensionIcon128 = (state: RootState) => state.extension.icon128
 export const selectExtensionApiVersion = (state: RootState) => state.extension.extensionApiVersion
+// Extensions saved by older versions of EarSketch have no `apiFunctions`.
+export const selectExtensionApiFunctions = (state: RootState) => state.extension.apiFunctions ?? []

@@ -7,7 +7,7 @@ import i18n from "i18next"
 import dropletLib from "droplet"
 
 import { EditorView, basicSetup } from "codemirror"
-import { CompletionSource, completeFromList, ifNotIn, snippetCompletion } from "@codemirror/autocomplete"
+import { CompletionSource, completeFromList, ifNotIn, snippetCompletion, Completion } from "@codemirror/autocomplete"
 import * as commands from "@codemirror/commands"
 import { Compartment, EditorState, Extension, StateEffect, StateField, RangeSet, Prec } from "@codemirror/state"
 import { indentUnit } from "@codemirror/language"
@@ -19,6 +19,7 @@ import { lintGutter, setDiagnostics } from "@codemirror/lint"
 import { setSoundNames, setPreview, previewPlugin, setAppLocale, setShowBeatStringAnnotation } from "./EditorWidgets"
 import { playEarcon, SINE_BUMP } from "../audio/earcon"
 import { API_DOC, ANALYSIS_NAMES, EFFECT_NAMES_DISPLAY } from "../api/api"
+import { getExtensionApiFunctions } from "../extensions/extensionApi"
 import * as appState from "../app/appState"
 import * as audio from "../app/audiolibrary"
 import { modes as blocksModes } from "./blocksConfig"
@@ -192,8 +193,8 @@ function getTheme() {
 }
 
 // Autocomplete
-const pythonFunctions = []
-const javascriptFunctions = []
+const pythonFunctions: Completion[] = []
+const javascriptFunctions: Completion[] = []
 for (const [name, entries] of Object.entries(API_DOC)) {
     for (const entry of entries) {
         if (entry.deprecated) continue
@@ -207,12 +208,30 @@ for (const [name, entries] of Object.entries(API_DOC)) {
     }
 }
 
-const autocompletions = []
+const autocompletions: Completion[] = []
 autocompletions.push(...EFFECT_NAMES_DISPLAY.map(label => ({ label, type: "constant", detail: "Effect constant" })))
 autocompletions.push(...ANALYSIS_NAMES.map(label => ({ label, type: "constant", detail: "Analysis constant" })))
 
-let pythonCompletions = completeFromList(pythonFunctions.concat(autocompletions))
-let javascriptCompletions = completeFromList(javascriptFunctions.concat(autocompletions))
+// Rebuilt when the sound lists arrive or the loaded extension's API functions change.
+let completionsVersion = 0
+let completionsCache: { key: string, python: CompletionSource, javascript: CompletionSource } | null = null
+
+function getCompletions(language: "python" | "javascript") {
+    const extensionFunctions = getExtensionApiFunctions()
+    const key = completionsVersion + JSON.stringify(extensionFunctions)
+    if (completionsCache?.key !== key) {
+        const extensionCompletions = extensionFunctions.map(fn => snippetCompletion(
+            fn.name + "(" + fn.parameters.map(p => "${" + p + "}").join(", ") + ")",
+            { label: fn.name, type: "function", detail: `(${fn.parameters.join(", ")})`, info: fn.description || undefined }
+        ))
+        completionsCache = {
+            key,
+            python: completeFromList([...pythonFunctions, ...extensionCompletions, ...autocompletions]),
+            javascript: completeFromList([...javascriptFunctions, ...extensionCompletions, ...autocompletions]),
+        }
+    }
+    return completionsCache[language]
+}
 
 const dontComplete = {
     python: ["String", "Comment"],
@@ -227,13 +246,12 @@ const dontComplete = {
     const { sounds, folders } = await audio.getStandardSounds()
     autocompletions.push(...folders.map(label => ({ label, type: "constant", detail: "Folder constant" })))
     autocompletions.push(...sounds.map(({ name: label }) => ({ label, type: "constant", detail: "Sound constant" })))
-    pythonCompletions = completeFromList(pythonFunctions.concat(autocompletions))
-    javascriptCompletions = completeFromList(javascriptFunctions.concat(autocompletions))
+    completionsVersion++
 })()
 
 let autocompleteEnabled = true
-const javascriptAutocomplete: CompletionSource = (context) => autocompleteEnabled ? javascriptCompletions(context) : null
-const pythonAutocomplete: CompletionSource = (context) => autocompleteEnabled ? pythonCompletions(context) : null
+const javascriptAutocomplete: CompletionSource = (context) => autocompleteEnabled ? getCompletions("javascript")(context) : null
+const pythonAutocomplete: CompletionSource = (context) => autocompleteEnabled ? getCompletions("python")(context) : null
 
 // Internal state
 let view: EditorView = null as unknown as EditorView

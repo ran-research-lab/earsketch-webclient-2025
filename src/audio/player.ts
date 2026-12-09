@@ -45,6 +45,47 @@ out.connect(context.destination)
 // Export the gain node for preview audio to use
 export { out as volumeSliderGain }
 
+// Listens to everything that is played, for extensions that visualize the audio.
+// It has no outputs, so it does not change what is heard.
+const analyser = context.createAnalyser()
+analyser.fftSize = 2048
+analyser.smoothingTimeConstant = 0.6
+out.connect(analyser)
+
+const SPECTRUM_BANDS = 32
+const SPECTRUM_MIN_HZ = 40
+const SPECTRUM_MAX_HZ = 16000
+const WAVEFORM_POINTS = 256
+
+/** Snapshot of what is playing right now: `bands` are log-spaced frequency bands from 0 to 1 (low to high),
+ *  `waveform` is the current waveform from -1 to 1. */
+export function getAudioSpectrum() {
+    const frequencies = new Uint8Array(analyser.frequencyBinCount)
+    analyser.getByteFrequencyData(frequencies)
+    const hzPerBin = context.sampleRate / analyser.fftSize
+    const bands: number[] = []
+    for (let band = 0; band < SPECTRUM_BANDS; band++) {
+        const lowHz = SPECTRUM_MIN_HZ * (SPECTRUM_MAX_HZ / SPECTRUM_MIN_HZ) ** (band / SPECTRUM_BANDS)
+        const highHz = SPECTRUM_MIN_HZ * (SPECTRUM_MAX_HZ / SPECTRUM_MIN_HZ) ** ((band + 1) / SPECTRUM_BANDS)
+        const lowBin = Math.floor(lowHz / hzPerBin)
+        const highBin = Math.max(lowBin + 1, Math.ceil(highHz / hzPerBin))
+        let peak = 0
+        for (let bin = lowBin; bin < highBin && bin < frequencies.length; bin++) {
+            peak = Math.max(peak, frequencies[bin])
+        }
+        bands.push(peak / 255)
+    }
+
+    const samples = new Float32Array(analyser.fftSize)
+    analyser.getFloatTimeDomainData(samples)
+    const step = samples.length / WAVEFORM_POINTS
+    const waveform: number[] = []
+    for (let i = 0; i < WAVEFORM_POINTS; i++) {
+        waveform.push(samples[Math.floor(i * step)])
+    }
+    return { bands, waveform }
+}
+
 function reset() {
     pause()
     playbackData = {

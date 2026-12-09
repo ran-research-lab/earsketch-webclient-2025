@@ -11,6 +11,7 @@ import * as javascriptAPI from "../api/earsketch.js"
 import * as pythonAPI from "../api/earsketch.py"
 import esconsole from "../esconsole"
 import { postRun } from "./postRun"
+import { beginScriptRun } from "../extensions/extensionApi"
 import { Language } from "common"
 
 // For interrupting the currently-executing script.
@@ -30,6 +31,7 @@ const YIELD_TIME_MS = 100
 
 export async function run(language: Language, code: string) {
     pendingCancel = false // Clear any old, pending cancellation.
+    beginScriptRun() // Extensions that add API functions start fresh on every run.
     const result = await (language === "python" ? runPython : runJavaScript)(code)
     esconsole("Performing post-execution steps.", ["debug", "runner"])
     await postRun(result)

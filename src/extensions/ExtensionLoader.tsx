@@ -6,7 +6,8 @@ import parse from "html-react-parser"
 import { setEastContent } from "../app/appState"
 import store from "../reducers"
 import { useAppSelector } from "../hooks"
-import { setExtension, clearExtension, selectExtensionUrl, selectExtensionName, selectExtensionVersion, selectExtensionDescription, selectExtensionPermissions, selectExtensionIcon128 } from "./extensionState"
+import { setExtension, clearExtension, selectExtensionUrl, selectExtensionName, selectExtensionVersion, selectExtensionDescription, selectExtensionPermissions, selectExtensionIcon128, selectExtensionApiFunctions, ExtensionApiFunction } from "./extensionState"
+import { parseApiFunctions, PROVIDE_API_FUNCTIONS_PERMISSION } from "./extensionApi"
 
 interface ExtensionManifest {
     manifest_version: number
@@ -22,6 +23,33 @@ interface ExtensionManifest {
         default_path: string
     }
     permissions?: string[]
+    // Functions this extension adds to the EarSketch API; needs the `provideApiFunctions` permission.
+    api_functions?: unknown
+}
+
+/** One line per permission; the API-functions permission also lists the functions. */
+const PermissionList = ({ permissions, apiFunctions }: { permissions: string[], apiFunctions: ExtensionApiFunction[] }) => {
+    const { t } = useTranslation()
+    return <ul className="space-y-1">
+        {permissions.map((permission, index) => (
+            <li key={index} className="text-sm text-gray-700 dark:text-gray-300">
+                <div className="flex items-center">
+                    <span className="mr-2 text-green-600 dark:text-green-400">✓</span>
+                    {t(`extension.permission.${permission}`)}
+                </div>
+                {permission === PROVIDE_API_FUNCTIONS_PERMISSION && apiFunctions.length > 0 && (
+                    <ul className="ml-6 mt-1 space-y-1">
+                        {apiFunctions.map(fn => (
+                            <li key={fn.name}>
+                                <code className="font-mono">{fn.name}({fn.parameters.join(", ")})</code>
+                                {fn.description && <span className="text-gray-600 dark:text-gray-400">: {fn.description}</span>}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </li>
+        ))}
+    </ul>
 }
 
 export const ExtensionLoader = ({ close }: { close: () => void }) => {
@@ -38,6 +66,7 @@ export const ExtensionLoader = ({ close }: { close: () => void }) => {
     const currentExtensionDescription = useAppSelector(selectExtensionDescription)
     const currentExtensionPermissions = useAppSelector(selectExtensionPermissions)
     const currentExtensionIcon128 = useAppSelector(selectExtensionIcon128)
+    const currentExtensionApiFunctions = useAppSelector(selectExtensionApiFunctions)
 
     const loadExtension = () => {
         if (!manifest?.side_panel?.default_path) {
@@ -66,6 +95,7 @@ export const ExtensionLoader = ({ close }: { close: () => void }) => {
             icon32: icon32Url,
             icon128: icon128Url,
             extensionApiVersion: manifest.extension_api_version ?? "1",
+            apiFunctions: parseApiFunctions(manifest.api_functions),
         }))
         store.dispatch(setEastContent("extension"))
         close()
@@ -170,14 +200,7 @@ export const ExtensionLoader = ({ close }: { close: () => void }) => {
                                                 <p className="text-sm font-medium text-gray-900 dark:text-white mb-2">
                                                     {t("extension.permissionsHeader")}
                                                 </p>
-                                                <ul className="space-y-1">
-                                                    {currentExtensionPermissions.map((permission, index) => (
-                                                        <li key={index} className="flex items-center text-sm text-gray-700 dark:text-gray-300">
-                                                            <span className="mr-2 text-green-600 dark:text-green-400">✓</span>
-                                                            {t(`extension.permission.${permission}`)}
-                                                        </li>
-                                                    ))}
-                                                </ul>
+                                                <PermissionList permissions={currentExtensionPermissions} apiFunctions={currentExtensionApiFunctions} />
                                             </div>
                                         )}
                                     </div>
@@ -253,14 +276,7 @@ export const ExtensionLoader = ({ close }: { close: () => void }) => {
                                         <p className="text-sm font-medium text-gray-900 dark:text-white mb-2">
                                             {t("extension.permissionsHeader")}
                                         </p>
-                                        <ul className="space-y-1">
-                                            {manifest.permissions.map((permission, index) => (
-                                                <li key={index} className="flex items-center text-sm text-gray-700 dark:text-gray-300">
-                                                    <span className="mr-2 text-green-600 dark:text-green-400">✓</span>
-                                                    {t(`extension.permission.${permission}`)}
-                                                </li>
-                                            ))}
-                                        </ul>
+                                        <PermissionList permissions={manifest.permissions} apiFunctions={parseApiFunctions(manifest.api_functions)} />
                                     </div>
                                 )}
                             </div>

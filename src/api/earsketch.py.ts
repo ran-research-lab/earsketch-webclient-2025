@@ -6,6 +6,7 @@ import * as passthrough from "./passthrough"
 import { APIConfig, API_FUNCTIONS, ANALYSIS_NAMES, EFFECT_NAMES } from "./api"
 import { DAWData } from "common"
 import { fromEntries } from "../esutils"
+import { callExtensionFunction, getExtensionApiFunctions } from "../extensions/extensionApi"
 
 const ES_PASSTHROUGH = passthrough as { [key: string]: Function }
 
@@ -25,6 +26,22 @@ const earsketch: any = {
 }
 const earsketchModule = new Sk.builtin.module()
 earsketchModule.$d = earsketch
+
+// Functions added by the loaded extension; they wait for the extension's answer and return it.
+const EXTENSION_FUNCTION_CONFIG: APIConfig = { async: true, mod: false, return: true }
+let extensionFunctionNames: string[] = []
+
+function addExtensionFunctions() {
+    for (const name of extensionFunctionNames) {
+        delete earsketch[name]
+    }
+    extensionFunctionNames = getExtensionApiFunctions().map(f => f.name)
+    for (const name of extensionFunctionNames) {
+        // The first argument is the DAW data, which extensions do not get.
+        const call = (_dawData: DAWData, ...args: unknown[]) => callExtensionFunction(name, args)
+        earsketch[name] = new Sk.builtin.func(wrapFunction(call, EXTENSION_FUNCTION_CONFIG))
+    }
+}
 
 // Create `__future__` module (overriding Skulpt's builtin one) to prevent errors from our future imports.
 const future: any = {
@@ -65,6 +82,8 @@ export function setup(version: 2 | 3) {
     Sk.configure({ output: outf, read: builtinRead, __future__: version === 2 ? Sk.python2 : Sk.python3 })
     // Reset DAW contents.
     dawData = Sk.ffi.remapToPy(passthrough.init())
+    // Pick up the functions of whichever extension is loaded now.
+    addExtensionFunctions()
     // Inject EarSketch Python API as `earsketch` module.
     Sk.sysmodules.mp$ass_subscript(earsketch.__name__, earsketchModule)
     // Inject __future__ module to avoid errors.
